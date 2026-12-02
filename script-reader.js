@@ -4,7 +4,7 @@
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let overlay,current,list=[],size=18,compact=false,previousFocus,previousOverflow;
 const speech=title=>/FALA|PERGUNTE|RODADA|COMECE|CONDUZA|FECHE|REAJA|REAÇÃO|LARGADA|ENTREGUE|ABORDE|ORIENTE|DESAFIO|MOSTRE|PENDENTE/.test(title);
-function sections(text){return String(text||'').split(/\n\n(?=[A-ZÀ-Ý0-9][A-ZÀ-Ý0-9 :/.()\-]*\n)/).map(chunk=>{const line=chunk.indexOf('\n');return line<0?{title:'ROTEIRO',body:chunk}:{title:chunk.slice(0,line),body:chunk.slice(line+1)}})}
+function sections(text){return String(text||'').replace(/\r\n?/g,'\n').split(/\n\n(?=[A-ZÀ-Ý0-9][A-ZÀ-Ý0-9 :/.()\-]*\n)/).map(chunk=>{const line=chunk.indexOf('\n');return line<0?{title:'ROTEIRO',body:chunk}:{title:chunk.slice(0,line),body:chunk.slice(line+1)}})}
 
 function editingContext(title){
  const t=String(title||'').toLocaleLowerCase('pt-BR');
