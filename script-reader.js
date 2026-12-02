@@ -44,7 +44,7 @@ async function saveImage(){
  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Imagem indisponível')),'image/png'));
  const filename=('roteiro-'+current.title+'-'+(current.cosplay||'ccxp')+(compact?'-so-falas':'')).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/-$/,'').toLowerCase()+'.png';
  const file=new File([blob],filename,{type:'image/png'});
- if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:current.title});status.textContent='Imagem pronta. Escolha Salvar imagem/Fotos no menu do celular.'}
+ if(window.matchMedia('(pointer: coarse)').matches&&navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:current.title});status.textContent='Imagem pronta. Escolha Salvar imagem/Fotos no menu do celular.'}
  else{const href=URL.createObjectURL(blob),a=document.createElement('a');a.href=href;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),60000);status.textContent='PNG baixado. No celular, abra o arquivo e salve a imagem na galeria.'}
  }catch(error){status.textContent=error.name==='AbortError'?'Você pode salvar a imagem quando quiser.':'Não foi possível salvar a imagem. Tente novamente.'}finally{button.disabled=false}
 }
