@@ -1645,6 +1645,7 @@ input[type=month]{color-scheme:inherit}.field input[type=month]{background:var(-
 .content-publication.state-scheduled .content-publication-icon{color:var(--info)}
 .content-publication.state-published .content-publication-icon{color:var(--lime)}
 @media(max-width:650px){.post-card.has-publication>.content-publication{min-height:64px}.post-card.has-publication:not(.has-preview)>.post-cover{border-radius:0 0 0 14px}}
+.content-layout-toolbar .content-status-filters{flex-wrap:wrap;overflow:visible;margin:0;padding:0}
 .publication-filter-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:-4px 0 20px}
 .publication-filter-row>span{font-size:var(--type-small);color:var(--muted);margin-right:5px}
 </style>
@@ -2032,7 +2033,7 @@ let role='admin';
 let route='home';
 let currentClient='c1';
 let adminViewClient='all';
-let activeFilter='all';
+let activeFilter='waiting';
 let detailPostId=null;
 
 
@@ -2554,7 +2555,7 @@ function openHashTarget(){
  if(!['editorial','conteudos','content','drive','backup'].includes(target))return;
  const month=params.get('mes');
  if(target==='editorial'&&validMonth(month))editorialMonth=month+'-01';
- if(target==='conteudos'||target==='content'){contentMonthFilter=validMonth(month)?month:'';activeFilter=params.get('status')==='waiting'?'waiting':'all'}
+ if(target==='conteudos'||target==='content'){const requested=params.get('status');contentMonthFilter=validMonth(month)?month:'';activeFilter=['all',...statusOrder].includes(requested)?requested:'waiting';publicationFilter='all';contentLayout='cards'}
  // Client identity always comes from the authenticated profile, never the link.
  const requestedClient=params.get('cliente');if(actualRole==='admin'&&requestedClient&&clients.some(c=>c.id===requestedClient)){currentClient=requestedClient;adminViewClient=requestedClient}
  route=target==='backup'?'archive':['conteudos','content'].includes(target)?'content':target;
@@ -2696,15 +2697,14 @@ function openPublicationManager(id){
  openModal('Publicação do conteúdo',`<div data-publication-card data-publication-id="${escapeHtml(p.id)}"><h3>${escapeHtml(p.title)}</h3><p class="hint" style="margin:10px 0 20px">${escapeHtml(publicationStatusLabel[publicationStatusOf(p)])} · Este controle registra o agendamento feito por você.</p><div class="form-grid"><div class="field"><label for="publicationDate">Data da postagem</label><input id="publicationDate" type="date" data-pub-date value="${escapeHtml(parts.date)}"></div><div class="field"><label for="publicationTime">Horário</label><input id="publicationTime" type="time" data-pub-time value="${escapeHtml(parts.time)}"></div></div><div class="publication-actions" style="margin-top:20px"><button class="btn btn-secondary" data-publication-action="ready">${ICONS.clock} A agendar</button><button class="btn btn-secondary" data-publication-action="scheduled">${ICONS.calendar} Marcar como agendado</button><button class="btn" data-publication-action="published">${ICONS.check} Marcar como publicado</button></div></div>`,'<button class="btn btn-secondary" data-close-modal>Fechar</button>');
  document.querySelectorAll('#modalBody [data-publication-action]').forEach(b=>b.onclick=()=>savePublicationStatus(b));
 }
+function contentInQueue(p,layout,approval,publishing){
+  if(layout==='feed'||approval==='approved'){
+    return p.status==='approved'&&(publishing==='all'||publicationStatusOf(p)===publishing);
+  }
+  return approval==='all'||p.status===approval;
+}
 function filteredPosts(){
-  const base=visiblePosts().filter(p=>(!contentMonthFilter||postMonthKey(p)===contentMonthFilter)&&(publicationFilter==='all'||(p.status==='approved'&&publicationStatusOf(p)===publicationFilter))).slice().sort((a,b)=>contentSortTime(a)-contentSortTime(b)||String(a.id).localeCompare(String(b.id)));
-  if(activeFilter==='all') return base;
-  if(activeFilter==='waiting') return base.filter(p=>p.status==='waiting');
-  if(activeFilter==='approved') return base.filter(p=>p.status==='approved');
-  if(activeFilter==='changes') return base.filter(p=>p.status==='changes');
-  if(activeFilter==='rejected') return base.filter(p=>p.status==='rejected');
-  if(activeFilter==='draft') return base.filter(p=>p.status==='draft');
-  return base;
+  return visiblePosts().filter(p=>(!contentMonthFilter||postMonthKey(p)===contentMonthFilter)&&contentInQueue(p,contentLayout,activeFilter,publicationFilter)).sort((a,b)=>contentSortTime(a)-contentSortTime(b)||String(a.id).localeCompare(String(b.id)));
 }
 function statusPillHTML(p,idx,editable=true){
   if(!editable) return `<div class="status-pill st-${p.status}"><span class="dot"></span><span class="status-label">${statusLabel[p.status]}</span></div>`;
@@ -2841,8 +2841,8 @@ function pageHead(title,subtitle,action=''){
 }
 function primaryBtn(label,action='new-content'){return `<button class="btn" data-action="${action}">${ICONS.plus}${label}</button>`}
 function filtersHTML(){
-  const defs=[['all','Todos'],['waiting','Aguardando'],['approved','Aprovados'],['changes','Em alteração'],['rejected','Reprovados'],['draft','Rascunhos']];
-  return `<div class="filters">${defs.map(([k,l])=>`<button class="chip ${activeFilter===k?'active':''}" data-filter="${k}">${l}</button>`).join('')}</div>`;
+  const defs=[['waiting','Aguardando aprovação'],['approved','Aprovados'],['changes','Em alteração'],['rejected','Reprovados'],['draft','Rascunhos'],['material','Aguardando material'],['all','Todos']];
+  return `<div class="filters content-status-filters" role="group" aria-label="Status do conteúdo">${defs.map(([k,l])=>`<button type="button" class="chip ${activeFilter===k?'active':''}" data-filter="${k}" aria-pressed="${activeFilter===k}">${l}</button>`).join('')}</div>`;
 }
 function moneyBRL(v){return v===null||v===undefined||v===''?'A definir':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}
 function paymentStatusText(v){return ({paid:'Pago',pending:'Pendente',overdue:'Em atraso',not_set:'A definir'})[v]||'A definir'}
@@ -3021,15 +3021,17 @@ function contentFeedHTML(items){
 function contentView(){
 
   const heading=role==='client'?'Seus conteúdos':'Conteúdos';
-  const sub=role==='client'?'Visualize as artes, deslize pelos carrosséis e aprove cada conteúdo com facilidade.':'Toda a produção da Clímax, com prévias visuais, arquivos, Drive e status de aprovação.';
+  const sub=role==='client'?'Veja primeiro o que precisa da sua aprovação. Use os filtros para consultar os demais conteúdos.':'Veja primeiro os conteúdos que aguardam aprovação. Use os filtros para acompanhar a produção e as publicações.';
   const action=role==='admin'?'<button class="btn btn-secondary" data-refresh-contents>'+ICONS.clock+' Atualizar lista</button><button class="btn btn-secondary" data-monthly-message="contents-month">'+ICONS.copy+' Copiar mensagem</button>'+primaryBtn('Novo conteúdo'):'';
-  const fp=filteredPosts();let gate='';
+  const fp=filteredPosts(),isFeed=contentLayout==='feed',isQueue=!isFeed&&activeFilter==='waiting';let gate='';
+  const empty=isQueue?'<section class="surface empty-state"><strong>Nenhum conteúdo aguardando aprovação</strong><p>Use os filtros para consultar os outros conteúdos.</p></section>':'<section class="surface empty-state"><strong>Nenhum conteúdo neste filtro</strong><p>Tente outro status ou mês.</p></section>';
+  const publicationTools=isFeed||activeFilter==='approved'?publicationFiltersHTML():'';
   if(role==='client'||adminViewClient!=='all'){
     const scoped=role==='client'?currentClient:adminViewClient;if(role==='admin')currentClient=scoped;
     const ed=editorialForClient(scoped,contentMonthFilter?contentMonthFilter+'-01':currentMonthStart());
     gate=!ed?`<div class="editorial-note" style="margin:0 0 16px"><div class="editorial-note-icon">!</div><div><strong>Sem editorial para este cliente</strong><p>Você ainda pode gerenciar os conteúdos existentes desta conta.</p></div></div>`:role==='client'||ed.status==='approved'?`<div class="editorial-approved-banner"><div><strong>${ed.status==='approved'?'✓ Produção vinculada ao editorial aprovado':'Conteúdos produzidos a partir do planejamento aprovado'}</strong><span>${ed.month} · versão ${ed.version}</span></div><button class="btn btn-secondary" data-route="editorial" data-editorial-month-target="${escapeHtml(ed.monthStart||currentMonthStart())}">Ver editorial</button></div>`:`<div class="editorial-note" style="margin:0 0 16px"><div class="editorial-note-icon">!</div><div><strong>Editorial ainda não aprovado</strong><p>A produção deve começar depois que o cliente aprovar o planejamento mensal.</p></div></div>`;
   }
-  return `${pageHead(heading,sub,action)}${contextSelectorHTML('conteúdo')}${contentMonthSelectorHTML()}${gate}<div class="content-layout-toolbar">${filtersHTML()}<div class="view-switch"><button data-content-layout="cards">Conteúdos</button><button data-content-layout="feed">Prévia do feed</button></div></div>${publicationFiltersHTML()}${contentLayout==='feed'?contentFeedHTML(fp):`<div class="post-grid">${fp.map(postCard).join('')||'<section class="surface empty-state"><strong>Nenhum conteúdo neste filtro</strong><p>Tente outro cliente ou status.</p></section>'}</div>`}`;
+  return `${pageHead(heading,sub,action)}${contextSelectorHTML('conteúdo')}${contentMonthSelectorHTML()}${gate}<div class="content-layout-toolbar">${isFeed?'':filtersHTML()}<div class="view-switch"><button data-content-layout="cards">Conteúdos</button><button data-content-layout="feed">Prévia do feed</button></div></div>${publicationTools}${isFeed?contentFeedHTML(fp):`<div class="post-grid">${fp.map(postCard).join('')||empty}</div>`}`;
 }
 function publicationsView(){return contentView()}
 function calendarView(){
@@ -3426,7 +3428,7 @@ function renderNavigation(){
 function render(){
   try{
     syncClientAppearance();
-    if(route==='publications'){route='content';activeFilter='approved'}
+    if(route==='publications'){route='content';activeFilter='approved';contentLayout='cards';publicationFilter='all'}
     if(!views[route])route='home';
     if(role==='client'&&['demands','clients','clientspace','archive','settings','avulsos'].includes(route))route='home';
     renderNavigation();
@@ -3451,7 +3453,7 @@ function bindUI(){
  document.querySelectorAll('[data-read-editorial]').forEach(b=>b.onclick=()=>openEditorialRead(b.dataset.readEditorial));
  document.querySelectorAll('[data-editorial-period]').forEach(b=>b.onclick=()=>setEditorialMonth(b.dataset.editorialPeriod));
  document.querySelectorAll('[data-editorial-layout]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.editorialLayout===editorialLayout));b.onclick=()=>{editorialLayout=b.dataset.editorialLayout;render()}});
- document.querySelectorAll('[data-content-layout]').forEach(b=>{b.classList.toggle('active',b.dataset.contentLayout===contentLayout);b.setAttribute('aria-pressed',String(b.dataset.contentLayout===contentLayout));b.onclick=()=>{contentLayout=b.dataset.contentLayout;render()}});
+ document.querySelectorAll('[data-content-layout]').forEach(b=>{b.classList.toggle('active',b.dataset.contentLayout===contentLayout);b.setAttribute('aria-pressed',String(b.dataset.contentLayout===contentLayout));b.onclick=()=>{if(contentLayout!==b.dataset.contentLayout)publicationFilter='all';contentLayout=b.dataset.contentLayout;render()}});
  document.querySelectorAll('[data-editorial-month]').forEach(el=>el.onchange=()=>setEditorialMonth(el.value));
  document.querySelectorAll('[data-editorial-month-shift]').forEach(b=>b.onclick=()=>shiftEditorialMonth(b.dataset.editorialMonthShift));
  document.querySelectorAll('[data-editorial-current-month]').forEach(b=>b.onclick=()=>setEditorialMonth(currentMonthStart().slice(0,7)));
@@ -3464,16 +3466,16 @@ function bindUI(){
   bindDriveUI();
   document.querySelectorAll('[data-theme-option]').forEach(b=>b.onclick=()=>{applyTheme(b.dataset.themeOption);render()});
   document.querySelectorAll('[data-toggle-theme]').forEach(b=>b.onclick=()=>{toggleTheme();closeMobileMore();render()});
-  document.querySelectorAll('[data-route]').forEach(b=>b.onclick=()=>{route=b.dataset.route;if(b.dataset.editorialMonthTarget)editorialMonth=b.dataset.editorialMonthTarget;activeFilter='all';closeMobileMore();render();window.scrollTo({top:0,behavior:'smooth'})});
+  document.querySelectorAll('[data-route]').forEach(b=>b.onclick=()=>{route=b.dataset.route;if(b.dataset.editorialMonthTarget)editorialMonth=b.dataset.editorialMonthTarget;if(route==='content'){activeFilter='waiting';publicationFilter='all';contentLayout='cards';contentMonthFilter=''}closeMobileMore();render();window.scrollTo({top:0,behavior:'smooth'})});
   document.querySelectorAll('[data-tutorial-play]').forEach(b=>b.onclick=()=>openTutorialPlayer(b.dataset.tutorialPlay));
   document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{activeFilter=b.dataset.filter;publicationFilter='all';render()});
-  document.querySelectorAll('[data-view-client-scope]').forEach(s=>s.onchange=()=>{adminViewClient=s.value;if(s.value!=='all')currentClient=s.value;activeFilter='all';render();window.scrollTo({top:0,behavior:'smooth'})});
+  document.querySelectorAll('[data-view-client-scope]').forEach(s=>s.onchange=()=>{adminViewClient=s.value;if(s.value!=='all')currentClient=s.value;render();window.scrollTo({top:0,behavior:'smooth'})});
   document.querySelectorAll('[data-context-editorial-open]').forEach(b=>b.onclick=()=>{adminViewClient=b.dataset.contextEditorialOpen;currentClient=b.dataset.contextEditorialOpen;activeFilter='all';render();window.scrollTo({top:0,behavior:'smooth'})});
   document.querySelectorAll('[data-demand-filter]').forEach(b=>b.onclick=()=>{demandFilter=b.dataset.demandFilter;render()});
   document.querySelectorAll('[data-calendar-shift]').forEach(b=>b.onclick=()=>shiftCalendarMonth(b.dataset.calendarShift));
   document.querySelectorAll('[data-refresh-contents]').forEach(b=>b.onclick=()=>runBusy(b,'Atualizando…',async()=>{portalSharedRevisionSignature='';await refreshPortalArchiveState()}));
   document.querySelectorAll('[data-manage-publication]').forEach(b=>b.onclick=e=>{e.stopPropagation();openPublicationManager(b.dataset.managePublication)});
-  document.querySelectorAll('[data-publication-filter]').forEach(b=>b.onclick=()=>{publicationFilter=b.dataset.publicationFilter;if(publicationFilter!=='all')activeFilter='all';render()});
+  document.querySelectorAll('[data-publication-filter]').forEach(b=>b.onclick=()=>{publicationFilter=b.dataset.publicationFilter;render()});
   document.querySelectorAll('[data-publication-action]').forEach(b=>b.onclick=()=>savePublicationStatus(b));
   document.querySelectorAll('[data-open-post]').forEach(b=>b.onclick=()=>openPost(b.dataset.openPost));
   document.querySelectorAll('[data-history]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();openHistory(b.dataset.history)});
@@ -3631,7 +3633,7 @@ function openNewContent(){
       if(previewFiles.length)previewAssets=await uploadPreviewAssets(client,row.id,previewFiles);
       if(file){media=await uploadMediaObject(client,row.id,1,file);const vr=await db.from('content_versions').insert({content_id:row.id,version:1,media_key:media.key,media_type:media.mediaType,size_bytes:media.size,notes:'Arquivo inicial enviado pelo painel.',created_by:authUser.id});if(vr.error)throw vr.error}
       posts.unshift({id:row.id,client,title,type,deliveryKind,date:scheduledLabel(scheduledAt),scheduledAt,status:'draft',cover:'cv1',caption,driveUrl,version:1,mediaKey:media?.key||'',mediaType:media?.mediaType||'',mediaSize:media?.size||null,previewAssets});
-      closeModal();route='content';toast(previewAssets.length?`Conteúdo criado com ${previewAssets.length} imagem(ns) de apresentação.`:file?'Conteúdo e arquivo enviados.':'Conteúdo criado.');render();
+      closeModal();route='content';contentLayout='cards';activeFilter='draft';publicationFilter='all';contentMonthFilter='';toast(previewAssets.length?`Conteúdo criado com ${previewAssets.length} imagem(ns) de apresentação.`:file?'Conteúdo e arquivo enviados.':'Conteúdo criado.');render();
     }catch(err){
       if(previewAssets.length){try{await removeMediaKeys(previewAssets.map(x=>x.key))}catch(_){}}
       if(media?.key){try{await removeMediaKeys([media.key])}catch(_){}}
