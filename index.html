@@ -2138,12 +2138,13 @@ async function refreshPortalArchiveState(){
  try{
   const r=await db.from('portal_month_archives').select('client_id,month_start');if(r.error)return;
   const signature=rows=>rows.map(x=>x.client_id+'|'+x.month_start).sort().join(',');
-  const shared=await Promise.all(['contents','editorial_items','editorial_production_notes'].map(table=>db.from(table).select('updated_at',{count:'exact'}).order('updated_at',{ascending:false}).limit(1)));
+  const shared=await Promise.all(['contents','editorial_items','editorial_production_notes','clients'].map(table=>db.from(table).select('updated_at',{count:'exact'}).order('updated_at',{ascending:false}).limit(1)));
   if(shared.some(x=>x.error))return;
   const sharedSignature=shared.map(x=>String(x.count)+'|'+(x.data?.[0]?.updated_at||'')).join(';');
   if((signature(r.data||[])===signature(archivedEditorialMonths)&&sharedSignature===portalSharedRevisionSignature)||portalRefreshBlocked())return;
   const keep={client:currentClient,role,scope:adminViewClient,route};
-  await hydrateFromBackend(authUser);role=keep.role;adminViewClient=keep.scope;route=keep.route;
+  await hydrateFromBackend(authUser);role=keep.role;adminViewClient=keep.scope==='all'||clients.some(c=>c.id===keep.scope)?keep.scope:'all';route=keep.route;
+  if(role==='client'&&!clients.some(c=>c.id===authProfile?.client_id)){posts=[];editorials=[];document.getElementById('page').innerHTML='<section class="surface empty-state"><h2>Atendimento encerrado</h2><p>Este cadastro foi desativado. Fale com a Clímax se precisar reativá-lo.</p></section>';return;}
   if(clients.some(c=>c.id===keep.client))currentClient=keep.client;
   normalizeEditorialMonth(role==='client'?currentClient:adminViewClient);if(!portalRefreshBlocked()){portalSharedRevisionSignature=sharedSignature;render()}
  }catch(e){console.warn('Atualização do período será repetida no próximo acesso.')}finally{portalRefreshBusy=false}
@@ -2219,7 +2220,7 @@ async function hydrateFromBackend(user){
   const accessPromise=profile.role==='admin'?db.from('profiles').select('id,full_name,role,client_id,access_name,must_change_password').eq('role','client'):Promise.resolve({data:[],error:null});
   const [accessRes,clientRes,financialRes,paymentRes,contentRes,editorialRes]=await Promise.all([
     accessPromise,
-    db.from('clients').select('*').eq('active',true).order('name'),
+    (profile.role==='admin'?db.from('clients').select('*'):db.from('clients').select('*').eq('active',true)).order('name'),
     db.from('client_financials').select('*'),
     db.from('portal_payment_settings').select('*').eq('id',1).maybeSingle(),
     db.from('contents').select('*').is('panel_deleted_at',null).order('scheduled_at',{ascending:true,nullsFirst:false}),
@@ -2227,8 +2228,9 @@ async function hydrateFromBackend(user){
   ]);
   if(accessRes.error)throw accessRes.error;if(clientRes.error)throw clientRes.error;if(financialRes.error)throw financialRes.error;if(paymentRes.error)throw paymentRes.error;if(contentRes.error)throw contentRes.error;if(editorialRes.error)throw editorialRes.error;
   (accessRes.data||[]).forEach(x=>{if(x.client_id)clientAccessMap[x.client_id]={userId:x.id,fullName:x.full_name||'',accessName:x.access_name||'',mustChange:Boolean(x.must_change_password)}});
-  const clientRows=clientRes.data||[],financialRows=financialRes.data||[],paymentRow=paymentRes.data||null,contentRows=contentRes.data||[],edRows=editorialRes.data||[];
-  clients=clientRows.map(c=>({id:c.id,name:c.name,init:c.initials||makeInitials(c.name),contact:c.contact_name||'',email:c.contact_email||'',whatsapp:c.whatsapp_phone||'',displaySubtitle:c.display_subtitle||'',driveFolderUrl:c.drive_folder_url||'',editorialCycleDay:c.editorial_cycle_day||1}));
+  const clientRows=clientRes.data||[],financialRows=financialRes.data||[],paymentRow=paymentRes.data||null,contentRows=(contentRes.data||[]).filter(x=>clientRes.data?.some(c=>c.active&&c.id===x.client_id)),edRows=(editorialRes.data||[]).filter(x=>clientRes.data?.some(c=>c.active&&c.id===x.client_id));
+  window.CLIMAX_ARCHIVED_CLIENTS=profile.role==='admin'?clientRows.filter(c=>!c.active):[];
+  clients=clientRows.filter(c=>c.active).map(c=>({id:c.id,name:c.name,init:c.initials||makeInitials(c.name),contact:c.contact_name||'',email:c.contact_email||'',whatsapp:c.whatsapp_phone||'',displaySubtitle:c.display_subtitle||'',driveFolderUrl:c.drive_folder_url||'',editorialCycleDay:c.editorial_cycle_day||1}));
   await loadPortalPersonalization();
   await loadDriveSubmissions();
   clientFinancials={};financialRows.forEach(x=>clientFinancials[x.client_id]=x);
@@ -2956,7 +2958,7 @@ function clientWorkspaceView(){
   const c=clientById(currentClient),cp=posts.filter(p=>p.client===currentClient),ed=currentEditorial(),demo=c.name==='Cliente Fictício Clímax';
   const waiting=cp.filter(p=>p.status==='waiting').length,changes=cp.filter(p=>p.status==='changes').length;
   const sub=c.displaySubtitle?escapeHtml(c.displaySubtitle)+(c.contact?' · '+escapeHtml(c.contact):''):(demo?'Conta permanente para tutorial e onboarding de novos clientes.':escapeHtml(c.contact)+' · '+escapeHtml(c.email));
-  return `${pageHead(c.name,'Visão operacional da conta selecionada.','<button class="btn btn-secondary" data-whatsapp-client="'+escapeHtml(c.id)+'">'+ICONS.message+' WhatsApp</button><button class="btn btn-secondary" data-finance-client="'+escapeHtml(c.id)+'">Perfil & financeiro</button><button class="btn btn-secondary" data-personalize-client="'+escapeHtml(c.id)+'">Personalizar portal</button><button class="btn btn-secondary" data-action="view-client">Visualizar portal do cliente</button>')}<section class="surface client-context"><div class="client-context-logo">${clientAvatarHTML(c)}</div><div class="client-context-copy"><h2>${c.name}${demo?'<span class="demo-badge">Demonstração</span>':''}</h2><p>${sub}</p></div><div class="client-context-actions"><button class="btn btn-secondary" data-client-cycle="${escapeHtml(c.id)}">Ciclo editorial · dia ${Number(c.editorialCycleDay||1)}</button><button class="btn btn-secondary" data-route="editorial">Editorial</button><button class="btn btn-secondary" data-route="content">Conteúdos</button><button class="btn btn-secondary" data-route="drive">Drive</button><button class="btn btn-secondary" data-route="finance">Financeiro</button><button class="btn" data-action="new-content">${ICONS.plus} Novo conteúdo</button></div></section><div class="stats">${statCard('plan','Editorial',editorialStatusLabel[ed?.status]||'Sem editorial')}${statCard('content','Conteúdos do ciclo',cp.length)}${statCard('clock','Aguardando aprovação',waiting)}${statCard('content','Em alteração',changes)}</div><div class="section-head"><h3>Últimos conteúdos</h3><button class="link-btn" data-route="content">Ver todos ${ICONS.right}</button></div><section class="surface list-card">${cp.slice(0,6).map(compactRow).join('')}</section>`;
+  return `${pageHead(c.name,'Visão operacional da conta selecionada.','<button class="btn btn-secondary" data-manage-client="'+escapeHtml(c.id)+'">Editar cliente</button><button class="btn btn-secondary" data-remove-client="'+escapeHtml(c.id)+'">Excluir cliente</button><button class="btn btn-secondary" data-whatsapp-client="'+escapeHtml(c.id)+'">'+ICONS.message+' WhatsApp</button><button class="btn btn-secondary" data-finance-client="'+escapeHtml(c.id)+'">Perfil & financeiro</button><button class="btn btn-secondary" data-personalize-client="'+escapeHtml(c.id)+'">Personalizar portal</button><button class="btn btn-secondary" data-action="view-client">Visualizar portal do cliente</button>')}<section class="surface client-context"><div class="client-context-logo">${clientAvatarHTML(c)}</div><div class="client-context-copy"><h2>${c.name}${demo?'<span class="demo-badge">Demonstração</span>':''}</h2><p>${sub}</p></div><div class="client-context-actions"><button class="btn btn-secondary" data-client-cycle="${escapeHtml(c.id)}">Ciclo editorial · dia ${Number(c.editorialCycleDay||1)}</button><button class="btn btn-secondary" data-route="editorial">Editorial</button><button class="btn btn-secondary" data-route="content">Conteúdos</button><button class="btn btn-secondary" data-route="drive">Drive</button><button class="btn btn-secondary" data-route="finance">Financeiro</button><button class="btn" data-action="new-content">${ICONS.plus} Novo conteúdo</button></div></section><div class="stats">${statCard('plan','Editorial',editorialStatusLabel[ed?.status]||'Sem editorial')}${statCard('content','Conteúdos do ciclo',cp.length)}${statCard('clock','Aguardando aprovação',waiting)}${statCard('content','Em alteração',changes)}</div><div class="section-head"><h3>Últimos conteúdos</h3><button class="link-btn" data-route="content">Ver todos ${ICONS.right}</button></div><section class="surface list-card">${cp.slice(0,6).map(compactRow).join('')}</section>`;
 }
 
 function clientHome(){
@@ -2965,8 +2967,8 @@ function clientHome(){
 }
 
 function clientsView(){
-  return `${pageHead('Clientes','Workspaces, responsáveis e situação de cada carteira.',primaryBtn('Novo cliente','new-client'))}
-  <div class="client-grid">${clients.map(c=>{const cp=posts.filter(p=>p.client===c.id),w=cp.filter(p=>p.status==='waiting').length,a=cp.filter(p=>p.status==='approved').length,access=clientAccessMap[c.id],demo=c.name==='Cliente Fictício Clímax';return `<article class="surface client-card" data-client="${escapeHtml(c.id)}"><div class="client-top"><div class="client-logo">${clientAvatarHTML(c)}</div><div><h3>${escapeHtml(c.name)}${demo?'<span class="demo-badge">Demonstração</span>':''}</h3><p>${escapeHtml(c.displaySubtitle||c.contact)} · ${cp.length} conteúdos</p></div><div class="client-arrow">${ICONS.arrow}</div></div><div class="client-status-row">${w?`<span class="mini-badge st-waiting"><span class="dot"></span>${w} aguardando</span>`:''}${a?`<span class="mini-badge st-approved"><span class="dot"></span>${a} aprovado${a>1?'s':''}</span>`:''}${access?`<span class="mini-badge ${access.mustChange?'st-waiting':'st-approved'}"><span class="dot"></span>${access.mustChange?'Primeiro acesso pendente':'Acesso ativo'}</span>`:''}</div><div class="client-foot"><span>${escapeHtml(access?.accessName||c.email||'Sem acesso')}</span><div class="brand-client-actions"><button class="card-action" data-personalize-client="${escapeHtml(c.id)}" type="button">Personalizar portal</button><button class="card-action" data-access-client="${escapeHtml(c.id)}" type="button">Gerenciar acesso</button></div></div></article>`}).join('')}</div>`;
+  return `${pageHead('Clientes','Workspaces, responsáveis e situação de cada carteira.',primaryBtn('Novo cliente','new-client')+'<button class="btn btn-secondary" data-client-removed>Excluídos</button>')}
+  <div class="client-grid">${clients.map(c=>{const cp=posts.filter(p=>p.client===c.id),w=cp.filter(p=>p.status==='waiting').length,a=cp.filter(p=>p.status==='approved').length,access=clientAccessMap[c.id],demo=c.name==='Cliente Fictício Clímax';return `<article class="surface client-card" data-client="${escapeHtml(c.id)}"><div class="client-top"><div class="client-logo">${clientAvatarHTML(c)}</div><div><h3>${escapeHtml(c.name)}${demo?'<span class="demo-badge">Demonstração</span>':''}</h3><p>${escapeHtml(c.displaySubtitle||c.contact)} · ${cp.length} conteúdos</p></div><div class="client-arrow">${ICONS.arrow}</div></div><div class="client-status-row">${w?`<span class="mini-badge st-waiting"><span class="dot"></span>${w} aguardando</span>`:''}${a?`<span class="mini-badge st-approved"><span class="dot"></span>${a} aprovado${a>1?'s':''}</span>`:''}${access?`<span class="mini-badge ${access.mustChange?'st-waiting':'st-approved'}"><span class="dot"></span>${access.mustChange?'Primeiro acesso pendente':'Acesso ativo'}</span>`:''}</div><div class="client-foot"><span>${escapeHtml(access?.accessName||c.email||'Sem acesso')}</span><div class="brand-client-actions"><button class="card-action" data-manage-client="${escapeHtml(c.id)}" type="button">Editar cliente</button><button class="card-action danger" data-remove-client="${escapeHtml(c.id)}" type="button">Excluir cliente</button><button class="card-action" data-personalize-client="${escapeHtml(c.id)}" type="button">Personalizar portal</button><button class="card-action" data-access-client="${escapeHtml(c.id)}" type="button">Gerenciar acesso</button></div></div></article>`}).join('')}</div>`;
 }
 
 function editorialStatusCard(ed){const approved=ed.status==='approved',when=ed.approvedAt||'data registrada no sistema';return `<div class="editorial-status ${approved?'approved':''}"><small>Status do mês</small><strong>${escapeHtml(editorialStatusLabel[ed.status]||ed.status)}</strong><span>${approved?`Aprovado em ${escapeHtml(when)}. Produção liberada.`:(ed.sentAt?'Enviado em '+escapeHtml(ed.sentAt):'Em preparação para revisão.')}</span></div>`}
@@ -3427,6 +3429,7 @@ function renderNavigation(){
 }
 function render(){
   try{
+    if(actualRole==='client'&&backendReady&&!clients.some(c=>c.id===authProfile?.client_id)){setSafeHTML('#page','<section class="surface empty-state"><h2>Atendimento encerrado</h2><p>Este cadastro foi desativado. Fale com a Clímax para reativá-lo.</p></section>');return;}
     syncClientAppearance();
     if(route==='publications'){route='content';activeFilter='approved';contentLayout='cards';publicationFilter='all'}
     if(!views[route])route='home';
@@ -3831,6 +3834,7 @@ initTextScale();
 bootApp();
 </script>
 <script src="./avulso-projects.js"></script>
+<script src="./client-management.js"></script>
 <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>
